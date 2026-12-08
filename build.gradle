@@ -1,0 +1,116 @@
+plugins {
+    id 'application'
+}
+
+group = 'fields'
+version = '4.0'
+
+application {
+    mainClass = 'fields.Main'
+}
+
+repositories {
+    mavenCentral()
+}
+
+sourceSets {
+    fx {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+configurations.fxImplementation.extendsFrom(configurations.implementation)
+configurations.fxRuntimeOnly.extendsFrom(configurations.runtimeOnly)
+
+def os = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+def arch = System.getProperty('os.arch')
+def platform = os.contains('win') ? 'win' : os.contains('mac') ? 'mac' : 'linux'
+if (arch in ['aarch64', 'arm64']) {
+    platform += '-aarch64'
+}
+def localJavaFx = file("lib/javafx/${platform}")
+def log4jApi = 'log4j-api-2.24.3.jar'
+def log4jCore = 'log4j-core-2.24.3.jar'
+
+dependencies {
+    implementation files("lib/${log4jApi}")
+    runtimeOnly files("lib/${log4jCore}")
+    testImplementation fileTree('tests/lib') { include '*.jar' }
+
+    if (localJavaFx.isDirectory()) {
+        fxImplementation fileTree(localJavaFx) { include '*.jar' }
+    } else {
+        ['base', 'graphics', 'controls'].each { module ->
+            fxImplementation "org.openjfx:javafx-${module}:17.0.12:${platform}"
+        }
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+compileJava.options.release = 8
+compileTestJava.options.release = 8
+compileFxJava.options.release = 17
+
+jar {
+    archiveFileName = 'RiceFrontier.jar'
+    manifest {
+        attributes 'Main-Class': 'fields.Main',
+                'Class-Path': "lib/${log4jApi} lib/${log4jCore}"
+    }
+}
+
+test {
+    useJUnit()
+    systemProperty 'java.io.tmpdir', temporaryDir.absolutePath
+}
+
+tasks.register('runFx', JavaExec) {
+    dependsOn fxClasses
+    classpath = sourceSets.fx.runtimeClasspath
+    mainClass = 'fields.FxMain'
+}
+
+tasks.register('fxJar', Jar) {
+    dependsOn fxClasses
+    archiveFileName = 'RiceFrontier-FX.jar'
+    from sourceSets.fx.output
+}
+tasks.register('checksJar', Jar) {
+    dependsOn testClasses
+    archiveFileName = 'checks.jar'
+    from sourceSets.test.output
+}
+
+javadoc {
+    source = sourceSets.main.allJava + sourceSets.fx.allJava
+    classpath = sourceSets.fx.compileClasspath + sourceSets.main.compileClasspath
+    options.memberLevel = JavadocMemberLevel.PRIVATE
+    options.encoding = 'UTF-8'
+    options.charSet = 'UTF-8'
+    options.addBooleanOption('Xdoclint:all,-missing', true)
+    options.addBooleanOption('-no-platform-links', true)
+}
+
+tasks.register('refreshRelease') {
+    dependsOn test, jar, fxJar, checksJar, javadoc
+    doLast {
+        copy {
+            from tasks.jar.archiveFile, tasks.fxJar.archiveFile
+            into projectDir
+        }
+        copy {
+            from tasks.checksJar.archiveFile
+            into 'tests'
+        }
+        project.sync {
+            from tasks.javadoc.destinationDir
+            into 'docs/api'
+        }
+        project.sync {
+            from tasks.test.reports.html.outputLocation
+            into 'docs/tests'
+        }
+    }
+}
